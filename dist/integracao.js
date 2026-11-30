@@ -8,6 +8,7 @@ const unique=a=>[...new Set(a)],sort=a=>a.sort((x,y)=>x.localeCompare(y,'pt-BR',
 const labels={thU:'Th/U · ETR (adimensional)',Ce:'Ce medido (ppm)',thUupb:'Th/U · U–Pb (adimensional)',ceAn:'Ce/Ce* (adimensional)',euAn:'Eu/Eu* (adimensional)',CeN:'Ce normalizado ao C1 (adimensional)'};
 const qualityLabel={C:'Concordante',D:'Discordante',U:'Não avaliada',E:'Excluída',N:'Não zircão'};
 const palette=['#21765c','#ba6547','#4d71a3','#967354','#825d91','#438e95','#ad8443'];
+let overrides=Object.create(null),suggestions=new Map();
 let sheets=[],aliases=Object.create(null),manual={original:Object.create(null),processed:Object.create(null)},pressures=Object.create(null);
 let synthetic=false,pane='cross',cfg={...Z.settings},all=[],active=[],pairs=[],view=[],U=[],T=[],edit=null,depthUid='',serial=0,ingest=Promise.resolve();
 const note=t=>{$('feedback').textContent=t;};
@@ -44,7 +45,7 @@ function makeSheet(role,fileKey,name,sheet,rows,demo=false){
  const src={uid:JSON.stringify([role,fileKey,sheet]),fileKey,role,name,sheet,rows,cfg,demo};
  src.records=Z.parseSource(src);return src;
 }
-function resetData(){sheets=[];aliases=Object.create(null);manual={original:Object.create(null),processed:Object.create(null)};pressures=Object.create(null);synthetic=false;depthUid='';$('sample').value='';$('spotSearch').value='';}
+function resetData(){overrides=Object.create(null);sheets=[];aliases=Object.create(null);manual={original:Object.create(null),processed:Object.create(null)};pressures=Object.create(null);synthetic=false;depthUid='';$('sample').value='';$('spotSearch').value='';}
 async function addInput(files,role){
  const initialDemo=synthetic,hadUP=!synthetic&&all.some(r=>r.role==='upb'),hadTrace=!synthetic&&all.some(r=>r.role!=='upb');const outcome=[];let loaded=0;
  for(const file of files){try{
@@ -79,7 +80,7 @@ function drawMap(){
  $('mapUnits').innerHTML='<div class="controls">'+(up?
   enumSelect('stage','Razões de Pb comum',[['unknown','Etapa desconhecida'],['raw','Antes da correção'],['corrected','Após a correção']],c.stage)+enumSelect('ratioUnits','Incerteza das razões',[['pct1','1σ percentual'],['pct2','2σ percentual'],['abs1','1σ absoluta'],['abs2','2σ absoluta']],c.err)+enumSelect('ageUnits','Incerteza das idades em Ma',[[1,'1σ absoluta'],[2,'2σ absoluta']],c.ageErr):
   enumSelect('concUnit','Colunas de concentração sem unidade',[['unknown','Unidade não confirmada'],['ppm','ppm (µg/g)'],['ppb','ppb (ng/g)'],['percent','% de massa']],c.unit)+enumSelect('decimal','Decimal em células de texto',[['auto','Ponto ou vírgula'],['comma','Vírgula; ponto = milhar'],['dot','Ponto']],c.decimal))+'</div>';
- let fields=up?[...I.fields,...extraFields,['thU','Th/U relatado na U–Pb']]:[['id','ID da análise'],['sample','Amostra'],['well','Poço / grupo distinto'],['standard','Padrão'],['excluded','Não usar'],['nonZircon','Não zircão'],['comments','Comentários'],...extraFields,...E.ELEMENTS.flatMap(e=>[[e,e+' concentração'],[e+':lod',e+' LOD'],[e+':err',e+' 2SE absoluto']]),...E.DERIVED.map(k=>[k,k+' relatado'])];
+ let fields=up?[...I.fields,...extraFields,['thU','Th/U relatado na U–Pb']]:[['id','ID da análise'],['sample','Amostra'],['well','Poço / grupo distinto'],['depth','Profundidade (m)'],['standard','Padrão'],['excluded','Não usar'],['nonZircon','Não zircão'],['comments','Comentários'],...extraFields,...E.ELEMENTS.flatMap(e=>[[e,e+' concentração'],[e+':lod',e+' LOD'],[e+':err',e+' 2SE absoluto']]),...E.DERIVED.map(k=>[k,k+' relatado'])];
  $('mapFields').innerHTML='<table><tr><th>Campo</th><th>Coluna</th></tr>'+fields.map(([k,l])=>'<tr><td>'+esc(l)+'</td><td><select data-field="'+esc(k)+'" aria-label="'+esc(l)+'"><option value="-1">Não mapeada</option>'+h.map((x,i)=>'<option value="'+i+'" '+(c.map[k]===i?'selected':'')+'>'+XLSX.utils.encode_col(i)+' · '+esc(x||'(sem título)')+'</option>').join('')+'</select></td></tr>').join('')+'</table>';
 }
 $('redetect').onclick=()=>{const h=Number($('mapHeader').value);if(!Number.isInteger(h)||h<1||h>edit.s.rows.length){$('mapName').textContent='Indique uma linha existente.';return;}edit.c=Z.config(edit.s.rows,edit.s.role,h-1,edit.s.sheet);drawMap();};
@@ -96,9 +97,20 @@ function readCfg(){const n=id=>$(id).value.trim()===''?NaN:Number($(id).value);
  const cutoff=n('cutoff'),lo=n('lo'),hi=n('hi');if(!Number.isFinite(cutoff)||cutoff<0||!Number.isFinite(lo)||!Number.isFinite(hi)||lo>=hi){note('Informe corte ≥ 0 e limites de dc ordenados. Os resultados mantêm os últimos parâmetros válidos.');return false;}
  cfg={...Z.settings,cutoff,lo,hi,ageMode:$('ageMode').value,cutRef:$('cutRef').value,quality:$('quality').value,method:$('method').value,matching:$('matching').value,anomaly:$('anomaly').value,requireLOD:$('requireLOD').checked};return true;}
 function recompute(){if(!readCfg())return;all=sheets.flatMap(s=>s.records);const traceRole=$('useTrace').value;
- active=all.filter(r=>r.role==='upb'||r.role===traceRole);const samples=sort(unique(active.map(r=>Z.canonical(r,aliases)).filter(Boolean)));
+ active=all.filter(r=>r.role==='upb'||r.role===traceRole);suggestions=Z.depthPlan(all);aliases=Object.create(null);
+ const useDepth=$('depthMatch').checked;
+ if(useDepth)for(const [k,names] of suggestions)if(names.length===1)aliases[k]=names[0];
+ Object.assign(aliases,overrides);
+ if(useDepth)cfg.matching='suffix';
+ const namesAt=new Map();for(const r of all.filter(x=>x.role==='upb'&&!x.excluded)){const w=Z.locationOf(r).well;if(w)namesAt.set(r.defaultSample,w);}
+ const wellOf=r=>namesAt.get(Z.canonical(r,aliases))||Z.locationOf(r).well||'Sem poço identificado';
+ options($('wellFilter'),sort(unique(active.map(wellOf))).map(w=>[w,w]),'Todos os poços');
+ const scope=active.filter(r=>!$('wellFilter').value||wellOf(r)===$('wellFilter').value);
+ const samples=sort(unique(scope.map(r=>Z.canonical(r,aliases)).filter(Boolean)));
  options($('sample'),samples.map(s=>[s,s]),'Todas as amostras');
- const f=$('sample').value;const selected=!f?active:active.filter(r=>Z.canonical(r,aliases)===f);
+ const f=$('sample').value;const selected=!f?scope:scope.filter(r=>Z.canonical(r,aliases)===f);
+ const pending=[...suggestions].filter(([k,v])=>v.length>1&&!Object.hasOwn(overrides,k));
+ $('depthInfo').textContent=useDepth?'Profundidade exata nos arquivos carregados. '+pending.length+' grupo(s) ambíguo(s). Revise as sugestões em Amostras e vínculos.':'Ative para comparar um nome completo com uma profundidade abreviada. Os IDs originais são preservados.';
  U=selected.filter(r=>r.role==='upb');T=selected.filter(r=>r.role!== 'upb');
  const fullPairs=Z.assemble(U,T,aliases,manual[traceRole],cfg.matching),query=$('spotSearch').value.trim().toLocaleLowerCase('pt-BR');
  pairs=!query?fullPairs:fullPairs.filter(p=>[p.u,p.t].some(r=>r&&[r.id,r.spot].some(k=>k&&k.toLocaleLowerCase('pt-BR').includes(query))));
@@ -111,9 +123,9 @@ function recompute(){if(!readCfg())return;all=sheets.flatMap(s=>s.records);const
 }
 const selectedTraces=()=>T.filter(r=>!r.excluded);
 function tabs(id){pane=id;document.querySelectorAll('[data-pane]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.pane===id)));document.querySelectorAll('[role=tabpanel]').forEach(s=>s.hidden=s.id!==id);refreshPane();}
-function refreshPane(){if(pane==='cross')drawCross();else if(pane==='calc')drawCalc();else if(pane==='match')drawMatch();else if(pane==='pressure')drawPressure();}
+function refreshPane(){if(pane==='cross')drawCross();else if(pane==='spiderPane')drawSpider();else if(pane==='calc')drawCalc();else if(pane==='match')drawMatch();else if(pane==='pressure')drawPressure();}
 document.querySelectorAll('[data-pane]').forEach(b=>b.onclick=()=>tabs(b.dataset.pane));
-for(const id of ['sample','quality','useTrace','matching','ageMode','cutoff','cutRef','method','lo','hi','anomaly','requireLOD'])$(id).onchange=recompute;
+for(const id of ['wellFilter','depthMatch','sample','quality','useTrace','matching','ageMode','cutoff','cutRef','method','lo','hi','anomaly','requireLOD'])$(id).onchange=recompute;
 $('spotSearch').oninput=recompute;
 for(const id of ['metric','ageBars','scale'])$(id).onchange=drawCross;
 function plot(id,traces,layout,empty){const gd=$(id);gd.dataset.empty=String(!traces.length);const prefix=synthetic?'Exemplo sintético':'Dados importados';
@@ -147,6 +159,11 @@ function drawCross(){
  $('plotInfo').textContent=points.length+' de '+potential+(standalone?' análises U–Pb elegíveis':' pares de análises')+' com idade e '+labels[k]+' exibidos. '+(standalone?'Esta razão vem diretamente da planilha U–Pb.':'Círculo: concordante; ×: discordante; losango aberto: não avaliada. ')+'¹Contagem por registro, incluindo ambiguidades; consulte Amostras e vínculos.';
  $('pointsTable').innerHTML=table(points.map(v=>({s:v.sample,id:v.u.id,t:v.t?.id,age:v.age.value,sys:v.age.system,err:v.age.err,result:standalone?v.u.thU:v.chem[k],qc:qualityLabel[v.age.status]})),[['s','Amostra'],['id','Ponto U–Pb'],['t','Ponto ETR'],['age','Idade (Ma)'],['sys','Sistema'],['err','±1σ (Ma)'],['result',labels[k]],['qc','Concordância']]);}
 function selectSpots(el,rows){options(el,rows.map(r=>[r.uid,sourceLabel(r)]),rows.length?null:'Sem análises');}
+function drawSpider(){const rs=selectedTraces(),tr=[];
+ for(const r of rs){const c=E.calculate(r.r,cfg).values,y=E.REE.map(e=>positive(c[e+'_N'])?c[e+'_N']:null);if(!y.some(positive))continue;
+ tr.push({type:'scatter',mode:'lines+markers',connectgaps:false,name:esc(Z.canonical(r,aliases)+' · '+r.id),x:E.REE,y,hovertemplate:'%{x}: %{y:.5g} × C1<extra>%{fullData.name}</extra>'});}
+ plot('spiderChart',tr,{title:{text:'ETR / condrito C1 · '+Z.roles[$('useTrace').value]},xaxis:{type:'category',categoryorder:'array',categoryarray:E.REE},yaxis:{type:'log',title:{text:'Concentração / C1'}},showlegend:tr.length<=20},'Nenhum ETR positivo e utilizável para a seleção.');
+ $('spiderCount').textContent=tr.length+' de '+rs.length+' análises ETR representadas.';}
 function drawCalc(){const rs=selectedTraces(),traces=[];for(const [e,color] of [['Ce','#19795f'],['Eu','#b45e44']]){
  const vs=rs.map((r,i)=>({r,index:i+1,q:E.anomalySteps(r.r,e,cfg)})).filter(x=>positive(x.q.value));if(!vs.length)continue;
  traces.push({name:e+'/'+e+'*',type:'scatter',mode:'markers',x:vs.map(x=>x.index),y:vs.map(x=>x.q.value),customdata:vs.map(x=>[esc(sourceLabel(x.r)),x.r.uid]),marker:{size:8,color,symbol:e==='Eu'?'diamond-open':'circle'},hovertemplate:'%{customdata[0]}<br>'+e+'/'+e+'* = %{y:.6g}<extra></extra>'});}
@@ -168,7 +185,7 @@ function drawMatch(){
  $('sampleTable').innerHTML=table(data,[['s','Amostra'],['u','U–Pb'],['t','ETR'],['n','Pares'],['nA','n idades'],['age','Idade mediana (Ma)'],['nC','n Ce'],['ce','Ce mediano (ppm)'],['nR','n Th/U'],['th','Th/U mediano']]);
  const groups=new Map();for(const r of active){if(r.excluded)continue;if(!groups.has(r.groupId))groups.set(r.groupId,{r,n:0});groups.get(r.groupId).n++;}
  const choices=sort(unique([...groups.values()].map(x=>Z.canonical(x.r,aliases)).filter(Boolean)));
- $('aliasTable').innerHTML='<datalist id="groupOptions">'+choices.map(x=>'<option value="'+esc(x)+'"></option>').join('')+'</datalist><table><thead><tr><th>Conjunto / arquivo / aba</th><th>Amostra original</th><th>Poço</th><th>n</th><th>Nome integrado</th></tr></thead><tbody>'+[...groups.values()].map(({r,n})=>'<tr><td>'+esc(Z.roles[r.role]+' · '+r.file+' / '+r.sheet)+'</td><td>'+esc(r.sample||'Sem amostra')+'</td><td>'+esc(r.well)+'</td><td>'+n+'</td><td><input list="groupOptions" aria-label="Nome da amostra integrada" data-alias="'+esc(r.groupId)+'" value="'+esc(Z.canonical(r,aliases))+'"></td></tr>').join('')+'</tbody></table>';
+ $('aliasTable').innerHTML='<datalist id="groupOptions">'+choices.map(x=>'<option value="'+esc(x)+'"></option>').join('')+'</datalist><table><thead><tr><th>Conjunto / arquivo / aba</th><th>Amostra original</th><th>Poço</th><th>n</th><th>Candidatas por profundidade</th><th>Nome integrado</th></tr></thead><tbody>'+[...groups.values()].map(({r,n})=>'<tr><td>'+esc(Z.roles[r.role]+' · '+r.file+' / '+r.sheet)+'</td><td>'+esc(r.sample||'Sem amostra')+'</td><td>'+esc(Z.locationOf(r).well)+'</td><td>'+n+'</td><td>'+esc((suggestions.get(r.groupId)||[]).join(' ou '))+'</td><td><input list="groupOptions" aria-label="Nome da amostra integrada" data-alias="'+esc(r.groupId)+'" value="'+esc(Z.canonical(r,aliases))+'"></td></tr>').join('')+'</tbody></table>';
  selectSpots($('manualU'),U.filter(r=>!r.excluded));selectSpots($('manualT'),T.filter(r=>!r.excluded));const links=pairs.filter(p=>p.status==='Manual');
  $('manualList').innerHTML=links.map(p=>'<p>'+esc(p.u.id+' ↔ '+p.t.id+' · '+p.detail)+' <button data-unlink="'+esc(p.u.uid)+'">Remover vínculo</button></p>').join('');
  drawMatchRows();
@@ -176,7 +193,7 @@ function drawMatch(){
 function drawMatchRows(){const tag=$('matchFilter').value;const a=view.filter(v=>!tag||(tag==='issues'?!v.t||!v.u:tag==='paired'?v.u&&v.t:v.status==='Excluída')).filter(v=>tag!=='issues'||v.status!=='Excluída');
  $('matchTable').innerHTML=table(a.map(v=>({s:v.sample,u:v.u?.id,t:v.t?.id,du:v.u?.domain,dt:v.t?.domain,state:v.status,note:v.detail,ou:v.u?loc(v.u):'',ot:v.t?loc(v.t):''})),[['s','Amostra'],['u','ID U–Pb'],['t','ID ETR'],['du','Domínio U–Pb'],['dt','Domínio ETR'],['state','Vínculo'],['note','Motivo / evidência'],['ou','Origem U–Pb'],['ot','Origem ETR']]);}
 $('matchFilter').onchange=drawMatchRows;
-$('applyAliases').onclick=()=>{for(const x of $('aliasTable').querySelectorAll('[data-alias]'))aliases[x.dataset.alias]=Z.text(x.value);
+$('applyAliases').onclick=()=>{for(const x of $('aliasTable').querySelectorAll('[data-alias]')){const r=active.find(r=>r.groupId===x.dataset.alias);if(r&&Z.text(x.value)!==Z.canonical(r,aliases))overrides[x.dataset.alias]=Z.text(x.value);}
  $('sample').value='';recompute();note('Nomes integrados atualizados. Revise os pares, especialmente os de mesmo número de spot.');};
 $('link').onclick=()=>{const a=U.find(r=>r.uid===$('manualU').value),b=T.find(r=>r.uid===$('manualT').value),why=$('manualNote').value.trim();
  if(!a||!b||!why)return note('Escolha os dois pontos e registre a evidência.');if(!Z.canonical(a,aliases)||Z.canonical(a,aliases)!==Z.canonical(b,aliases))return note('Os pontos precisam ter a mesma amostra integrada.');
@@ -208,7 +225,7 @@ $('pairedCSV').onclick=$('allCSV').onclick=()=>csv(comparisonData(),'comparacao-
 $('stepsCSV').onclick=()=>{const out=[];for(const r of selectedTraces())for(const el of ['Ce','Eu']){
  const c=E.anomalySteps(r.r,el,cfg);for(const t of c.terms){const src=sheets.find(s=>s.uid===r.src),col=r.sourceMap[t.element];out.push({amostra:Z.canonical(r,aliases),ponto:r.id,dominio:r.domain,arquivo:r.file,aba:r.sheet,linha:r.line,conjunto:Z.roles[r.role],anomalia:el,termo:t.element,coluna:col>=0?XLSX.utils.encode_col(col):'',valor_da_celula:t.raw,unidade_original:Z.unitOf(src.rows[src.cfg.hi]?.[col])||src.cfg.unit,ppm:t.ppm,LOD_ppm:t.lod,C1_ppm:t.c1,X_N:t.normalized,qualidade:t.reason,esperado_interpolado:c.star,anomalia_recalculada:c.value,anomalia_relatada:r.r.reported[el+'/'+el+'*'],metodo:c.method,impedimento:c.reason,LOD_obrigatorio:cfg.requireLOD,fonte_C1:'Sun & McDonough 1989, tabela 1',sintetico:synthetic});}}
  csv(out,'calculos-anomalias-etr.csv');};
-for(const b of document.querySelectorAll('[data-export]'))b.onclick=()=>Plotly.downloadImage($(b.dataset.export),{format:b.dataset.format,width:1400,height:840,filename:(synthetic?'sintetico-':'')+(b.dataset.export==='ageChart'?'idade-'+$('metric').value:'anomalias-'+$('useTrace').value)}).catch(e=>note(e.message));
+for(const b of document.querySelectorAll('[data-export]'))b.onclick=()=>Plotly.downloadImage($(b.dataset.export),{format:b.dataset.format,width:1400,height:840,filename:(synthetic?'sintetico-':'')+(b.dataset.export==='ageChart'?'idade-'+$('metric').value:b.dataset.export==='spiderChart'?'aranhagrama-C1':'anomalias-'+$('useTrace').value)}).catch(e=>note(e.message));
 function demoRows(){
  const up=[['Amostra','Identifier','Best age (Ma)','t68','t76','e68','e76','dc','Th/U','Dominio']];
  const te=[['Amostra','Análise','Domínio',...['La','Ce','Pr','Sm','Eu','Gd','Th','U'].flatMap(e=>[e+'_ppm_mean',e+'_ppm_LOD_Howell'])]];

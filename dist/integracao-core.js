@@ -15,7 +15,7 @@ function mapping(headers,patterns) {
 }
 const sharedHeaders={id:/^(?:identifier|id|identificador|spot|spotid|grao|analise|analysis|analysisid|idanalise|selectionname|selecao)$/,sample:/^(?:amostra|sample|sampleid|samplename|nomeamostra|codigodaamostra)$/,
  domain:/^(?:dominio|domain|zoning|zona|dominioanalitico|growthdomain)$/,spot:/^(?:spot|numerospot|spotnumber|numerodoponto|chaveponto|chavedoponto|grainspot)$/,
- well:/^(?:well|wellid|poco|borehole)$/,nonZircon:/^(?:naozircao|nonzircon)$/,excluded:/^(?:naousar|excluded|excluir|donotuse|exclusaomanual1)$/,comments:/^(?:comentarios?|comments?|observacoes)$/};
+ depth:/^(?:depth|depthm|profundidade|profundidadem)$/,well:/^(?:well|wellid|poco|borehole)$/,nonZircon:/^(?:naozircao|nonzircon)$/,excluded:/^(?:naousar|excluded|excluir|donotuse|exclusaomanual1)$/,comments:/^(?:comentarios?|comments?|observacoes)$/};
 const ageHeaders={best:/^(?:idade|age|idadema|agema|preferredage(?:ma)?|bestage(?:ma)?|idadepreferida(?:ma)?|idadeescolhida(?:ma)?)$/,
  dc:/^(?:dcarmazenado|dcrecalculado)$/,sheetStatus:/^(?:classearmazenada|classeconcordancia)$/,pConc:/^pconcordancia$/,thU:/^thu$/,
  t68:/^(?:idade68ma|t68ma|t206238|age206238(?:ma)?|idade206238(?:ma)?|(?:idade|age)206pb238u(?:ma)?|206pb238u(?:age|idade|ma))$/,
@@ -84,15 +84,33 @@ function parseSource(src){
   let sample=explicit||base;
   if(!explicit&&((sample===sheet&&blankSample(sheet))||!sample))sample=sheet&&!blankSample(sheet)?sheet:'';
   const well=text(cells[m.well])||(role==='upb'&&r.well!=='Sem grupo'&&r.well!=='Padrões'?text(r.well):'');
+  const depthCell=text(cells[m.depth]);
+  if(!explicit&&role!=='upb'&&(!sample||sample===sheet)){
+   const prefix=id.match(/^(\d+(?:[.,]\d+)?)[ _-]+\d+(?:\.fin\d*)?$/i);
+   if(depthCell||prefix)sample=depthCell||prefix[1];
+  }
   const defaultSample=sample&&well&&!fold(sample).includes(fold(well))?well+' / '+sample:sample;
   const std=r.isReference||r.standard||E.standard(cells[m.standard]||id)||I.referenceName(id,cells[m.comments]);
   const isExcluded=r.excluded||flag(cells[m.excluded])||I.excludedComment(cells[m.comments]);
   const groupId=JSON.stringify([uid,well,sample]); const rec={r,role,line,id,spot:text(cells[m.spot]),domain:text(cells[m.domain]),
-   file:name,sheet,groupId,sample,defaultSample,well,uid:JSON.stringify([uid,line]),src:uid,rawUnit:cfg.unit,sourceMap:m,
+   file:name,sheet,groupId,sample,defaultSample,well,depthCell,uid:JSON.stringify([uid,line]),src:uid,rawUnit:cfg.unit,sourceMap:m,
    excluded:std?'Padrão':r.nonZircon||flag(cells[m.nonZircon])?'Não zircão':isExcluded?'Não usar':''};
   if(role==='upb'){rec.thU=S.num(cells[m.thU]);G.deriveAges(r);if(!pos(r.t68)&&pos(r.y)&&!Number.isFinite(r.t68)){r.t68=Math.log1p(r.y)/G.constants.L8;r.e68=pos(r.sy)?r.sy/(G.constants.L8*(1+r.y)):NaN;}rec.hasIsotopic=(m.t68>=0||m.t76>=0||m.x>=0||m.y>=0);}
   return rec;
  });
+}
+function locationOf(r){
+ const m=text(r.sample).match(/^(?:(.*?)[\s_/-]+)?(\d+(?:[.,]\d+)?)\s*m?$/i),num=v=>/^\d+(?:[.,]\d+)?$/.test(text(v))?Number(text(v).replace(',','.')):null;
+ const d=num(r.depthCell),suffix=m?num(m[2]):null,w=text(r.well),prefix=text(m?.[1]);
+ if((d!==null&&suffix!==null&&d!==suffix)||(w&&prefix&&fold(w)!==fold(prefix)))return {well:w,depth:null};
+ return {well:w||prefix,depth:d??suffix};
+}
+function depthPlan(rows){
+ const groups=new Map();for(const r of rows)if(!r.excluded){const k=r.groupId,l=locationOf(r);if(!groups.has(k))groups.set(k,{r,...l});else{const g=groups.get(k);if(l.depth!==g.depth||l.well!==g.well)g.depth=null;}}
+ const byDepth=new Map(),result=new Map();
+ for(const g of groups.values())if(g.r.role==='upb'&&g.depth!==null&&g.well){if(!byDepth.has(g.depth))byDepth.set(g.depth,[]);byDepth.get(g.depth).push(g);}
+ for(const g of groups.values())if(g.r.role!=='upb'&&g.depth!==null){const candidates=[...new Set((byDepth.get(g.depth)||[]).filter(t=>!g.well||fold(t.well)===fold(g.well)).map(t=>t.r.defaultSample))];result.set(g.r.groupId,candidates);}
+ return result;
 }
 function canonical(rec,aliases){return Object.hasOwn(aliases,rec.groupId)?text(aliases[rec.groupId]):rec.defaultSample;}
 function spotKey(rec,mode){
@@ -147,6 +165,6 @@ function depth(p,unit,rho,sp,srho){
  const km=p*f/(rho*g*1000);
  return {km,sigmaKm:sp!=null&&srho!=null?km*Math.hypot(sp/p,srho/rho):null,g};
 }
-const api={roles,settings,guess,config,parseSource,canonical,spotKey,assemble,age,chemistry,depth,unitOf,mapping,text};
+const api={locationOf,depthPlan,roles,settings,guess,config,parseSource,canonical,spotKey,assemble,age,chemistry,depth,unitOf,mapping,text};
 if(node)module.exports=api;else root.ZirconLink=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
