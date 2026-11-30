@@ -36,10 +36,11 @@ function parse(rows,opt={}){const h=opt.header??headerIndex(rows),headers=rows[h
  records.push(rec);
  }return {records,structure,headers,map,header:h};}
 const defaults={anomaly:'geometric',requireLOD:false,relative:.001,absolute:1e-8,bias:10,rsd:10,timeTolerance:1,primary:'NIST610'};
-function usable(r,e,opt=defaults){const v=r.values[e],l=r.lod[e];return Number.isFinite(v)&&v>0&&(!Object.hasOwn(r.lod,e)?!opt.requireLOD:Number.isFinite(l)&&l>=0&&v>=l);}
+function hasLOD(r,e){return Object.hasOwn(r.lod,e)&&!(r.lod[e]==null&&r.states?.[e+':lod']==='Em branco');}
+function usable(r,e,opt=defaults){const v=r.values[e],l=r.lod[e];return Number.isFinite(v)&&v>0&&(!hasLOD(r,e)?!opt.requireLOD:Number.isFinite(l)&&l>=0&&v>=l);}
 // Memória de cálculo compartilhada pela auditoria e pelo painel integrado.
 function elementStep(r,e,opt=defaults){
- const ppm=r.values[e],l=r.lod[e],has=Object.hasOwn(r.lod,e),state=r.states?.[e],lv=r.states?.[e+':lod'];
+ const ppm=r.values[e],l=r.lod[e],has=hasLOD(r,e),state=r.states?.[e],lv=r.states?.[e+':lod'];
  let reason='';
  if(!Object.hasOwn(r.values,e))reason='Coluna não mapeada';
  else if(!Number.isFinite(ppm))reason=state&&state!=='Válido'?state:'Valor ausente ou não finito';
@@ -84,7 +85,7 @@ function audit(pairs,opt=defaults){let out=[];for(const p of pairs){const r=p.a|
  return out.map((x,i)=>({...x,auditId:'a'+i}));}
 function time(x){if(!tidy(x))return null;const n=number(x);if(n.value!==null)return n.value;let t=Date.parse(x);return Number.isFinite(t)?t/1000:null;}
 const TREE={n0:['Lu',20.71,1,'n1','n3'],n1:['Hf',.62,10000,'Sienito','n2'],n2:['Lu',2.7,1,'Kimberlito','Carbonatito'],n3:['Lu',601,1,'n4','Nefelina-sienito / pegmatito sienítico'],n4:['Hf',.8,10000,'Basalto','n5'],n5:['Y',4433,1,'n6','n8'],n6:['Hf',1.015,10000,'Dolerito','n7'],n7:['Yb',501,1,'Granitoide <65% SiO₂','Granitoide 70–75% SiO₂'],n8:['U',1149,1,'Sienito / monzonito','Granitoide >75% SiO₂']};
-function classify(r,opt=defaults){if(r.standard)return {label:'Não aplicável: padrão',path:[],warnings:[]};let node='n0',path=[],warnings=[];while(TREE[node]){let [e,t,f,lo,hi]=TREE[node],v=r.values[e];if(!usable(r,e,opt))return{label:'Pendente: '+e+' inválido ou LOD',path,warnings};v/=f;const er=r.errors[e];if(Number.isFinite(er)&&er>0&&Math.abs(v-t)<=er/f)warnings.push(e+': intervalo ±2SE cruza o corte');if(!Object.hasOwn(r.lod,e))warnings.push(e+': LOD não disponível');if(!Number.isFinite(er))warnings.push(e+': 2SE não disponível');path.push({node,element:e,value:v,threshold:t,unit:f===10000?'%':'ppm',branch:v<t?'<':v>t?'>':'='});if(v===t)return{label:'Pendente: valor no limiar',path,warnings};node=v<t?lo:hi;}return{label:node,path,warnings};}
+function classify(r,opt=defaults){if(r.standard)return {label:'Não aplicável: padrão',path:[],warnings:[]};let node='n0',path=[],warnings=[];while(TREE[node]){let [e,t,f,lo,hi]=TREE[node],v=r.values[e];if(!usable(r,e,opt))return{label:'Pendente: '+e+' inválido ou LOD',path,warnings};v/=f;const er=r.errors[e];if(Number.isFinite(er)&&er>0&&Math.abs(v-t)<=er/f)warnings.push(e+': intervalo ±2SE cruza o corte');if(!hasLOD(r,e))warnings.push(e+': LOD não disponível');if(!Number.isFinite(er))warnings.push(e+': 2SE não disponível');path.push({node,element:e,value:v,threshold:t,unit:f===10000?'%':'ppm',branch:v<t?'<':v>t?'>':'='});if(v===t)return{label:'Pendente: valor no limiar',path,warnings};node=v<t?lo:hi;}return{label:node,path,warnings};}
 const refs=[];function add(std,values,source,kind){for(const[e,v]of Object.entries(values))refs.push({standard:std,element:e,value:v[0],uncertainty:v[1],source,kind});}
 add('GJ1',{P:[30,6],Yb:[65,2],Y:[238,5],U:[284,14],Hf:[6681,57]},'Piazolo et al. (2017), GJ-1/81; DOI 10.1016/j.chemgeo.2017.03.001','Literatura; não certificado; dispersão publicada');
 add('NIST610',{Pb:[426,1],Sr:[515.5,.5],Th:[457.2,1.2],U:[461.5,1.1],Ba:[453,37],Fe:[458,9],Mn:[457,55],Ni:[458.7,4],Rb:[425.7,.8]},'NIST SRM610, certificado 06/04/2012, tabela 1','Certificado; consultar cobertura e micro-homogeneidade');

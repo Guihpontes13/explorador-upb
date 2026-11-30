@@ -168,8 +168,11 @@ function drawCrossDual(){
  const narrow=window.innerWidth<730,ax={title:{text:'Idade U–Pb (Ma)'},rangemode:'tozero'},type=$('scale').value;
  $('ageChart').style.height=narrow?'675px':'460px';
  plot('ageChart',tr,{title:{text:'Idade × Th/U e idade × Ce'+(synthetic?' · exemplo sintético':''),subtitle:{text:esc(Z.roles[$('useTrace').value])+' · Th/U: n = '+ns.thU+' · Ce: n = '+ns.Ce}},
-  xaxis:{...ax,anchor:'y',domain:narrow?[0,1]:[0,.44]},xaxis2:{...ax,matches:'x',anchor:'y2',domain:narrow?[0,1]:[.57,1]},yaxis:{type,domain:narrow?[.6,1]:[0,1],anchor:'x',title:{text:'Th/U (adimensional)'}},yaxis2:{type,anchor:'x2',domain:narrow?[0,.41]:[0,1],title:{text:'Ce medido (ppm)'}}},'Nenhum par válido. Confira amostras, IDs, unidades e filtros.');
+  xaxis:{...ax,anchor:'y',domain:narrow?[0,1]:[0,.44]},xaxis2:{...ax,matches:'x',anchor:'y2',domain:narrow?[0,1]:[.57,1]},yaxis:{type,domain:narrow?[.6,1]:[0,1],anchor:'x',title:{text:'Th/U (adimensional)'}},yaxis2:{type,anchor:'x2',domain:narrow?[0,.41]:[0,1],title:{text:'Ce medido (ppm)'}}},valid.length?'Há idades pareadas, mas nenhum valor de Th/U ou Ce passou pelos critérios geoquímicos.':'Nenhum par com idade elegível. Confira amostras, IDs e filtro U–Pb.');
  $('plotInfo').textContent='Th/U: '+ns.thU+' pontos; Ce (ppm): '+ns.Ce+' pontos. Mesmos critérios de idade e vínculo, com um eixo de idade comum. Cada gráfico usa apenas os valores válidos da sua variável. Círculo: concordante; ×: discordante; losango aberto: não avaliada. ¹Sem par = contagem por registro.';
+ const noLOD=(v,els)=>els.some(e=>!Number.isFinite(v.t.r.lod[e]));
+ const missingTh=valid.filter(v=>positive(v.chem?.thU)&&noLOD(v,['Th','U'])).length,missingCe=valid.filter(v=>positive(v.chem?.Ce)&&noLOD(v,['Ce'])).length;
+ $('plotInfo').textContent+=' Pares com idade elegível: '+valid.length+'. Pontos exibidos sem LOD informado: Th/U '+missingTh+'; Ce '+missingCe+'.';
  $('pointsTable').innerHTML=table(valid.filter(v=>positive(v.chem.thU)||positive(v.chem.Ce)).map(v=>({s:v.sample,u:v.u.id,t:v.t.id,a:v.age.value,e:v.age.err,k:v.age.system,th:v.chem.thU,ce:v.chem.Ce,q:qualityLabel[v.age.status]})),[['s','Amostra'],['u','Ponto U–Pb'],['t','Ponto ETR'],['a','Idade (Ma)'],['e','±1σ (Ma)'],['k','Sistema'],['th','Th/U'],['ce','Ce (ppm)'],['q','Concordância']]);
 }
 
@@ -242,7 +245,7 @@ function comparisonData(){return view.map(v=>({amostra_integrada:v.sample,seleca
  origem_upb:v.u?loc(v.u):'',grupo_upb:v.u?.sample,id_upb:v.u?.id,spot_upb:v.u?Z.spotKey(v.u,cfg.matching):'',dominio_upb:v.u?.domain,
  origem_etr:v.t?loc(v.t):'',tipo_etr:v.t?Z.roles[v.t.role]:'',grupo_etr:v.t?.sample,id_etr:v.t?.id,spot_etr:v.t?Z.spotKey(v.t,cfg.matching):'',dominio_etr:v.t?.domain,
  idade_Ma:v.age?.value,erro_1sigma_Ma:v.age?.err,sistema:v.age?.system,classe:qualityLabel[v.age?.status],metodo_concordancia:v.age?.method,idade_admitida:v.age?.eligible??false,restricao_idade:v.age?.reason,
- Th_ppm_etr:v.t?.r.values.Th,U_ppm_etr:v.t?.r.values.U,Th_U_etr:v.chem?.thU,Th_U_upb_relatado:v.u?.thU,Ce_ppm_etr:v.chem?.Ce,Ce_N:v.chem?.CeN,Ce_Ce_estrela:v.chem?.ceAn,Eu_Eu_estrela:v.chem?.euAn,
+ estado_LOD_Th:v.t?.r.states?.['Th:lod']||'Não informado',estado_LOD_U:v.t?.r.states?.['U:lod']||'Não informado',estado_LOD_Ce:v.t?.r.states?.['Ce:lod']||'Não informado',Th_ppm_etr:v.t?.r.values.Th,U_ppm_etr:v.t?.r.values.U,Th_U_etr:v.chem?.thU,Th_U_upb_relatado:v.u?.thU,Ce_ppm_etr:v.chem?.Ce,Ce_N:v.chem?.CeN,Ce_Ce_estrela:v.chem?.ceAn,Eu_Eu_estrela:v.chem?.euAn,
  causa_Th_U:v.chem?.issues.thU,causa_Ce:v.chem?.issues.Ce,causa_Ce_an:v.chem?.issues.ceAn,causa_Eu_an:v.chem?.issues.euAn,modo_idade:cfg.ageMode,corte_Ma:cfg.cutoff,base_corte:cfg.cutRef,limite_inf_dc:cfg.lo,limite_sup_dc:cfg.hi,filtro:cfg.quality,
  interpolacao:cfg.anomaly,LOD_obrigatorio:cfg.requireLOD,normalizador:'C1 Sun & McDonough 1989, tabela 1',sintetico:synthetic}));}
 $('pairedCSV').onclick=$('allCSV').onclick=()=>csv(comparisonData(),'comparacao-upb-etr.csv');
