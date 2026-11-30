@@ -1,0 +1,37 @@
+// Bruto e derivado são produzidos independentemente nestes casos, inclusive os IDs.
+const assert=require('node:assert/strict');
+const Z=require('../dist/integracao-core'),E=require('../dist/etr-core'),X=require('../dist/vendor/xlsx.full.min.js');
+const cfg={...Z.settings},near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,JSON.stringify([a,b]));
+function source(role,rows,key,sheet='Data'){const config=Z.guess(rows,role,sheet);return Z.parseSource({role,uid:key,rows,cfg:config,name:key+'.xlsx',sheet});}
+const H=['amostra','análise','Domínio','Ce140_ppm_mean','La139_ppb_mean','Pr141_ppm_mean','Sm147_ppm_mean','Eu153_ppm_mean','Gd157_ppm_mean','Th232_ppm_mean','U238_ppm_mean','La139_ppb_LOD_Howell'];
+const A=source('original',[H,['A','g01','Borda',.612*12,.237*4000,.095*9,.153*4,.058*3,.2055*9,30,100,2],['A','g02','Núcleo',.612,1,.095,.153,'inf',.2055,1,2,2],['A','g03','Borda',.612,237,.095,.153,.058,.2055,1,2,2],['B','g01','Borda',.612,237,.095,.153,.058,.2055,2,4,2]],'trace1');
+const U=source('upb',[['Amostra','Identifier','Domínio','t68','t76','dc','nao_usar','Th/U'],['A','g03','Núcleo',1201,1270,0,0,.21],['A','g01','Borda',1200,1300,-3.5,0,.19],['B','g01','Borda',3000,3180,0,0,.8],['A','g02','Núcleo',450,400,3,1,2]],'age1');
+let p=Z.assemble(U,A),xy=p.filter(v=>v.u&&v.t);
+assert.equal(xy.length,2);assert.equal(xy[0].u.id,xy[0].t.id);assert.ok(xy.every(v=>v.u.sample===v.t.sample&&v.u.domain===v.t.domain));
+const a=Z.age(U[1],cfg);assert.equal(a.value,1200);assert.equal(a.system,'t68');assert.equal(a.status,'D');assert.equal(Z.age(U[1],{...cfg,quality:'C'}).eligible,false);
+assert.equal(Z.age(U[2],cfg).value,3180);assert.equal(U[1].thU,.19);
+let z=Z.chemistry(A[0],cfg);near(z.thU,.3);near(z.ceAn,2);near(z.euAn,.5);near(z.Ce,7.344);near(E.anomalySteps(A[0].r,'Ce',cfg).star,6);
+near(E.anomalySteps(A[0].r,'Ce',{...cfg,anomaly:'arithmetic'}).value,12/6.5);
+assert.equal(A[0].r.raw.La,948);near(A[0].r.values.La,.948);
+assert.equal(Z.chemistry(A[1]).ceAn,null);assert.equal(Z.chemistry(A[1]).euAn,null);assert.equal(Z.chemistry(A[1]).Ce,.612);
+assert.match(Z.chemistry(A[1]).issues.ceAn,/LOD/);assert.match(Z.chemistry(A[1]).issues.euAn,/finito/);
+assert.equal(Z.chemistry(A[0],{...cfg,requireLOD:true}).ceAn,null);
+const one=source('upb',[['Amostra','Identificador','Idade (Ma)'],['A','g02',499]],'age2');
+assert.equal(Z.age(one[0]).value,499);
+const dup=source('original',[H,['A','g01','Borda',1,1000,1,1,1,1,1,2,1]],'trace2');
+let many=Z.assemble([...U,...one],[...A,...dup]);assert.equal(many.filter(x=>x.status==='Ambígua').length,3);
+const manual={[U[1].uid]:{target:dup[0].uid,note:'Domínio conferido na CL do exemplo'}};
+assert.equal(Z.assemble(U,[...A,...dup],{},manual).filter(x=>x.status==='Manual').length,1);
+const W=source('upb',[['Amostra','Identifier','Spot','Best age (Ma)'],['Nome longo','Nome longo - 07.FIN2','07',1234]],'long');
+const R=source('original',[['amostra','análise','Ce_ppm_mean'],['Grupo','Grupo_07',0.612],['Grupo','Grupo_7',.2]],'short');
+const aliases={[R[0].groupId]:'Nome longo'};
+assert.equal(Z.assemble(W,R,aliases).filter(x=>x.u&&x.t).length,0);p=Z.assemble(W,R,aliases,{},'suffix');assert.equal(p.filter(x=>x.u&&x.t).length,1);assert.equal(p.find(x=>x.u&&x.t).t.id,'Grupo_07');
+assert.equal(Z.assemble(W,R,{},manual,'suffix').filter(x=>x.u&&x.t).length,0);
+const naked=source('original',[['Ce','La','Pr'],[10,.3,.9]],'noid');assert.equal(naked[0].id,'');assert.equal(naked[0].sample,'');assert.equal(Z.chemistry(naked[0]).Ce,null);
+const ratio=source('upb',[['id','r68'],['R',.1]],'ratio');near(Z.age(ratio[0],{...cfg,ageMode:'68'}).value,Math.log1p(.1)/.000155125);
+const notP=source('original',[['id','P31_ppm_mean'],['R',50]],'P');assert.equal(notP[0].r.values.P,50);
+assert.equal(Z.depth(null,'GPa',2700),null);assert.equal(Z.depth(.6,'unknown',2700),null);assert.equal(Z.depth(.6,'GPa',2700,-1,20),null);
+const d=Z.depth(.6,'GPa',2700,.03,90);near(d.km,600000/(2700*9.80665));near(Z.depth(6,'kbar',2700).km,d.km);near(Z.depth(600,'MPa',2700).km,d.km);near(d.sigmaKm,d.km*Math.hypot(.05,1/30));assert.equal(Z.depth(.6,'GPa',2700,.03).sigmaKm,null);
+const wb=X.utils.book_new();X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([H,['A','s2','Borda',.612,237,.095,.153,.058,.2055,1,2,1]]),'Lote 01');
+const read=X.read(X.write(wb,{type:'buffer',bookType:'xlsx'}));near(Z.chemistry(source('original',X.utils.sheet_to_json(read.Sheets['Lote 01'],{header:1,defval:''}),'roundtrip')[0]).ceAn,1);
+console.log('Integração: múltiplos arquivos, unidades mistas, anomalias brutas/LOD, chaves, domínios, idades, vínculos e pressão verificados.');
