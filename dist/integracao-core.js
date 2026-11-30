@@ -83,7 +83,12 @@ function parseSource(src){
   const explicit=text(cells[m.sample]), base=r.sample==='Sem grupo'?'':text(r.sample);
   let sample=explicit||base;
   if(!explicit&&((sample===sheet&&blankSample(sheet))||!sample))sample=sheet&&!blankSample(sheet)?sheet:'';
-  const well=text(cells[m.well])||(role==='upb'&&r.well!=='Sem grupo'&&r.well!=='Padrões'?text(r.well):'');
+  // A identidade integrada conserva o prefixo literal do poço. O importador
+  // geocronológico pode abreviar esse prefixo quando infere o grupo.
+  const namedWell=text(sample).match(/^(.+?)[_\s/-]+\d+(?:[.,]\d+)?\s*m?$/i)?.[1];
+  const declared=text(cells[m.well]),whole=fold(namedWell),short=fold(declared).replace(/^(?:poco|well)(?=\d)/,'');
+  const compatible=whole&&short&&(whole===short||whole.replace(/^\d+(?=[a-z])/,'')===short||(/^\d+$/.test(short)&&whole.match(/[a-z](\d+)$/)?.[1]===short));
+  const well=(compatible?namedWell:declared)||(role==='upb'&&namedWell&&/[a-z]/i.test(namedWell)?namedWell:'')||(role==='upb'&&r.well!=='Sem grupo'&&r.well!=='Padrões'?text(r.well):'');
   const depthCell=text(cells[m.depth]);
   if(!explicit&&role!=='upb'&&(!sample||sample===sheet)){
    const prefix=id.match(/^(\d+(?:[.,]\d+)?)[ _-]+\d+(?:\.fin\d*)?$/i);

@@ -107,10 +107,15 @@ function recompute(){if(!readCfg())return;all=sheets.flatMap(s=>s.records);const
  options($('wellFilter'),sort(unique(active.map(wellOf))).map(w=>[w,w]),'Todos os poços');
  const scope=active.filter(r=>!$('wellFilter').value||wellOf(r)===$('wellFilter').value);
  const samples=sort(unique(scope.map(r=>Z.canonical(r,aliases)).filter(Boolean)));
+ const previous=$('sample').value;
+ const renamed=unique(scope.filter(r=>r.defaultSample===previous).map(r=>Z.canonical(r,aliases)));
  options($('sample'),samples.map(s=>[s,s]),'Todas as amostras');
+ if(previous&&!samples.includes(previous)&&renamed.length===1&&samples.includes(renamed[0]))$('sample').value=renamed[0];
  const f=$('sample').value;const selected=!f?scope:scope.filter(r=>Z.canonical(r,aliases)===f);
- const pending=[...suggestions].filter(([k,v])=>v.length>1&&!Object.hasOwn(overrides,k));
- $('depthInfo').textContent=useDepth?'Profundidade exata nos arquivos carregados. '+pending.length+' grupo(s) ambíguo(s). Revise as sugestões em Amostras e vínculos.':'Ative para comparar um nome completo com uma profundidade abreviada. Os IDs originais são preservados.';
+ const groupsETR=new Map(active.filter(r=>r.role===traceRole&&!r.excluded).map(r=>[r.groupId,r]));
+ const plans=[...groupsETR.keys()].map(k=>suggestions.get(k)||[]);
+ const noU=!active.some(r=>r.role==='upb'&&!r.excluded);
+ $('depthInfo').textContent=useDepth?(noU?'Nenhuma análise U–Pb disponível para o vínculo. Importe a planilha em Idades U–Pb e confira as abas e as colunas de idade.':'Grupos ETR por profundidade: '+plans.filter(v=>v.length===1).length+' com candidata única; '+plans.filter(v=>v.length>1).length+' ambíguos; '+plans.filter(v=>!v.length).length+' sem candidata. Confira as equivalências em Amostras e vínculos.'):'Ative para comparar um nome completo com uma profundidade abreviada. Os IDs originais são preservados.';
  U=selected.filter(r=>r.role==='upb');T=selected.filter(r=>r.role!== 'upb');
  const fullPairs=Z.assemble(U,T,aliases,manual[traceRole],cfg.matching),query=$('spotSearch').value.trim().toLocaleLowerCase('pt-BR');
  pairs=!query?fullPairs:fullPairs.filter(p=>[p.u,p.t].some(r=>r&&[r.id,r.spot].some(k=>k&&k.toLocaleLowerCase('pt-BR').includes(query))));
