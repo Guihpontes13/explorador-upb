@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test.cjs",
+    "test": "node test.cjs && node tests/importer.cjs && node tests/populations.cjs && node tests/etr.cjs && node tests/integracao.cjs",
     "start": "python -m http.server 8080 --directory dist"
   },
   "keywords": [],
