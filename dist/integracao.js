@@ -8,6 +8,7 @@ const unique=a=>[...new Set(a)],sort=a=>a.sort((x,y)=>x.localeCompare(y,'pt-BR',
 const labels={thU:'Th/U · ETR (adimensional)',Ce:'Ce medido (ppm)',thUupb:'Th/U · U–Pb (adimensional)',ceAn:'Ce/Ce* (adimensional)',euAn:'Eu/Eu* (adimensional)',CeN:'Ce normalizado ao C1 (adimensional)'};
 const qualityLabel={C:'Concordante',D:'Discordante',U:'Não avaliada',E:'Excluída',N:'Não zircão'};
 const palette=['#21765c','#ba6547','#4d71a3','#967354','#825d91','#438e95','#ad8443'];
+let picked=null;
 let overrides=Object.create(null),suggestions=new Map();
 let sheets=[],aliases=Object.create(null),manual={original:Object.create(null),processed:Object.create(null)},pressures=Object.create(null);
 let synthetic=false,pane='cross',cfg={...Z.settings},all=[],active=[],pairs=[],view=[],U=[],T=[],edit=null,depthUid='',serial=0,ingest=Promise.resolve();
@@ -45,7 +46,7 @@ function makeSheet(role,fileKey,name,sheet,rows,demo=false){
  const src={uid:JSON.stringify([role,fileKey,sheet]),fileKey,role,name,sheet,rows,cfg,demo};
  src.records=Z.parseSource(src);return src;
 }
-function resetData(){overrides=Object.create(null);sheets=[];aliases=Object.create(null);manual={original:Object.create(null),processed:Object.create(null)};pressures=Object.create(null);synthetic=false;depthUid='';$('sample').value='';$('spotSearch').value='';}
+function resetData(){picked=null;overrides=Object.create(null);sheets=[];aliases=Object.create(null);manual={original:Object.create(null),processed:Object.create(null)};pressures=Object.create(null);synthetic=false;depthUid='';$('sample').value='';$('spotSearch').value='';}
 async function addInput(files,role){
  const initialDemo=synthetic,hadUP=!synthetic&&all.some(r=>r.role==='upb'),hadTrace=!synthetic&&all.some(r=>r.role!=='upb');const outcome=[];let loaded=0;
  for(const file of files){try{
@@ -96,12 +97,28 @@ $('mapForm').onsubmit=e=>{e.preventDefault();const {s,c}=edit;if(+$('mapHeader')
 function readCfg(){const n=id=>$(id).value.trim()===''?NaN:Number($(id).value);
  const cutoff=n('cutoff'),lo=n('lo'),hi=n('hi');if(!Number.isFinite(cutoff)||cutoff<0||!Number.isFinite(lo)||!Number.isFinite(hi)||lo>=hi){note('Informe corte ≥ 0 e limites de dc ordenados. Os resultados mantêm os últimos parâmetros válidos.');return false;}
  cfg={...Z.settings,cutoff,lo,hi,ageMode:$('ageMode').value,cutRef:$('cutRef').value,quality:$('quality').value,method:$('method').value,matching:$('matching').value,anomaly:$('anomaly').value,requireLOD:$('requireLOD').checked};return true;}
+function pickLists(){
+ const groups=new Map();for(const r of all){let g=groups.get(r.groupId);if(!g){g={r,n:0};groups.set(r.groupId,g);}g.n++;}
+ for(const [id,isU] of [['pickU',true],['pickT',false]]){
+ const list=[...groups.values()].filter(g=>(g.r.role==='upb')===isU).map(({r,n})=>[r.groupId,(r.sample||'Sem nome')+' · '+(isU?'U–Pb':Z.roles[r.role])+' · '+r.file+' / '+r.sheet+' · n='+n]);list.sort((a,b)=>a[1].localeCompare(b[1],'pt-BR',{numeric:true}));
+ options($(id),list,list.length?'Selecione uma amostra':'Nenhuma amostra lida — confira o arquivo e a aba');}
+ if(picked&&(!groups.has(picked.u)||!groups.has(picked.t)))picked=null;
+ return groups;
+}
+$('comparePicked').onclick=()=>{const u=$('pickU').value,t=$('pickT').value,r=all.find(r=>r.groupId===t);if(!u||!r)return;$('useTrace').value=r.role;picked={u,t};$('spotSearch').value='';recompute();};
+$('releasePicked').onclick=()=>{picked=null;recompute();};
+function updatePickButton(){$('comparePicked').disabled=!$('pickU').value||!$('pickT').value;}
+$('pickU').onchange=$('pickT').onchange=updatePickButton;
 function recompute(){if(!readCfg())return;all=sheets.flatMap(s=>s.records);const traceRole=$('useTrace').value;
- active=all.filter(r=>r.role==='upb'||r.role===traceRole);suggestions=Z.depthPlan(all);aliases=Object.create(null);
+ const pickGroups=pickLists();updatePickButton();active=all.filter(r=>(r.role==='upb'||r.role===traceRole)&&(!picked||r.groupId===picked.u||r.groupId===picked.t));suggestions=Z.depthPlan(all);aliases=Object.create(null);
  const useDepth=$('depthMatch').checked;
  if(useDepth)for(const [k,names] of suggestions)if(names.length===1)aliases[k]=names[0];
  Object.assign(aliases,overrides);
- if(useDepth)cfg.matching='suffix';
+ if(picked){const name=pickGroups.get(picked.u).r.defaultSample||'Amostra escolhida';aliases[picked.u]=aliases[picked.t]=name;}
+ if(useDepth||picked)cfg.matching='suffix';
+ for(const id of ['wellFilter','sample','depthMatch','useTrace','matching'])$(id).disabled=!!picked;
+ $('releasePicked').hidden=!picked;
+ if(picked){$('wellFilter').value='';$('sample').value='';}
  const namesAt=new Map();for(const r of all.filter(x=>x.role==='upb'&&!x.excluded)){const w=Z.locationOf(r).well;if(w)namesAt.set(r.defaultSample,w);}
  const wellOf=r=>namesAt.get(Z.canonical(r,aliases))||Z.locationOf(r).well||'Sem poço identificado';
  options($('wellFilter'),sort(unique(active.map(wellOf))).map(w=>[w,w]),'Todos os poços');
@@ -123,6 +140,8 @@ function recompute(){if(!readCfg())return;all=sheets.flatMap(s=>s.records);const
  view=pairs.map(p=>({...p,age:p.u?Z.age(p.u,cfg):null,chem:p.t&&!p.t.excluded?Z.chemistry(p.t,cfg):null}));
  $('dataBadge').textContent=synthetic?'EXEMPLO SINTÉTICO':sheets.length?'DADOS IMPORTADOS':'SEM ARQUIVOS';
  const activeFiles=unique(sheets.filter(s=>s.cfg.enabled).map(s=>s.fileKey)).length,p=view.filter(x=>x.u&&x.t).length;
+ $('pickedStatus').textContent=picked?'Comparação manual: '+(pickGroups.get(picked.u).r.sample||'U–Pb')+' ↔ '+(pickGroups.get(picked.t).r.sample||'ETR')+'. '+p+' par(es) de pontos na seleção.'+(p?'':' As amostras estão selecionadas. Se os IDs dos pontos diferem, use Amostras e vínculos → vínculo manual entre pontos.'):'A seleção manual independe do poço e da profundidade.';
+ $('depthInfo').hidden=!!picked;
  $('stats').innerHTML=[['Arquivos ativos',activeFiles],['Análises U–Pb',U.length],['Análises ETR',T.length],['Pares únicos',p],['Registros sem par¹',pairs.filter(x=>!(x.u&&x.t)&&x.status!=='Excluída').length]].map(([l,n])=>'<div class="stat"><b>'+n+'</b><span>'+l+'</span></div>').join('');
  drawSources();refreshPane();
 }
@@ -219,7 +238,7 @@ $('pCompute').onclick=()=>{const r=depthRows().find(r=>r.uid===$('depthSpot').va
  pressures[r.uid]={p,unit,rho,sp,srho,source,...z};formPressure(false);};
 $('pRemove').onclick=()=>{const uid=$('depthSpot').value;if(!pressures[uid])return note('Não há estimativa registrada para este ponto.');delete pressures[uid];formPressure(true);note('Estimativa retirada da rodada. Nenhuma célula de origem foi modificada.');};
 $('depthCSV').onclick=()=>csv(depthRows().filter(r=>pressures[r.uid]).map(r=>({amostra:Z.canonical(r,aliases),id:r.id,dominio:r.domain,origem:loc(r),conjunto:Z.roles[r.role],...pressures[r.uid],modelo:'z=(P-P0)/(rho*g); pressão independente; densidade constante',sintetico:synthetic})),'profundidades-equivalentes.csv');
-function comparisonData(){return view.map(v=>({amostra_integrada:v.sample,alinhamento:v.status,evidencia:v.detail,metodo_chave:cfg.matching,filtro_amostra:$('sample').value||'Todas',busca_id:$('spotSearch').value,
+function comparisonData(){return view.map(v=>({amostra_integrada:v.sample,selecao_manual_de_amostras:!!picked,alinhamento:v.status,evidencia:v.detail,metodo_chave:cfg.matching,filtro_amostra:$('sample').value||'Todas',busca_id:$('spotSearch').value,
  origem_upb:v.u?loc(v.u):'',grupo_upb:v.u?.sample,id_upb:v.u?.id,spot_upb:v.u?Z.spotKey(v.u,cfg.matching):'',dominio_upb:v.u?.domain,
  origem_etr:v.t?loc(v.t):'',tipo_etr:v.t?Z.roles[v.t.role]:'',grupo_etr:v.t?.sample,id_etr:v.t?.id,spot_etr:v.t?Z.spotKey(v.t,cfg.matching):'',dominio_etr:v.t?.domain,
  idade_Ma:v.age?.value,erro_1sigma_Ma:v.age?.err,sistema:v.age?.system,classe:qualityLabel[v.age?.status],metodo_concordancia:v.age?.method,idade_admitida:v.age?.eligible??false,restricao_idade:v.age?.reason,
